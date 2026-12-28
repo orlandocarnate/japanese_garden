@@ -209,48 +209,55 @@ smallWavesFolder.open()
  * Particles
  */
 
-// Geometry
-const particlesLeavesGeometry = new THREE.BufferGeometry()
-
-const leavesCount = { value: 10}
-
-// 1 dimensional array where positions are
-// [x,y,z,x,y,z,...,x,y,z]
-const leafPositions = new Float32Array(leavesCount.value * 3) // 3 represents x,y and z
-
-for(let i = 0; i < leavesCount.value * 3; i++)
-{
-    leafPositions[i] = (Math.random() - 0.5) * 2
-}
-
-particlesLeavesGeometry.setAttribute(
-    'position', new THREE.BufferAttribute(leafPositions, 3) // assign x,y,z
-)
-
-// Textures
+// Texture
 const leafTexture = new THREE.TextureLoader().load('./sakura_petal1_offset.png')
-// Materials
-const particlesLeavesMaterial = new THREE.PointsMaterial({
-    color: 0xd002fa,
+const fallingPetalMaterial = new THREE.SpriteMaterial({
+    color: 0xf4a2c8,
     map: leafTexture,
-    size: 0.5,
-    sizeAttenuation: true,
     transparent: true,
-    alphaMap: leafTexture,
-    // alphaTest: 0.001
-    // depthTest: false
     depthWrite: false
 })
 
-// Points
-
-const leafParticles1 = new THREE.Points(particlesLeavesGeometry, particlesLeavesMaterial);
+const leafParticles1 = new THREE.Group()
 leafParticles1.position.set(-2.52,2.11,4)
 scene.add(leafParticles1)
 
-const leafParticles2 = new THREE.Points(particlesLeavesGeometry, particlesLeavesMaterial);
+const leafParticles2 = new THREE.Group()
 leafParticles2.position.set(-3.42,2.11,-2)
 scene.add(leafParticles2)
+
+const fallingPetals = []
+const petalEmitters = [leafParticles1, leafParticles2]
+const petalsPerEmitter = 18
+
+for (const emitter of petalEmitters) {
+    for (let i = 0; i < petalsPerEmitter; i++) {
+        const petalMaterial = fallingPetalMaterial.clone()
+        const petal = new THREE.Sprite(petalMaterial)
+        const size = THREE.MathUtils.randFloat(0.12, 0.25)
+
+        petal.scale.set(size, size, 1)
+        petal.position.set(
+            THREE.MathUtils.randFloatSpread(2.4),
+            THREE.MathUtils.randFloat(-0.5, 1.2),
+            THREE.MathUtils.randFloatSpread(2.4)
+        )
+        petalMaterial.rotation = Math.random() * Math.PI * 2
+        emitter.add(petal)
+
+        fallingPetals.push({
+            petal,
+            material: petalMaterial,
+            fallSpeed: THREE.MathUtils.randFloat(0.12, 0.3),
+            driftX: THREE.MathUtils.randFloat(-0.12, 0.12),
+            driftZ: THREE.MathUtils.randFloat(-0.1, 0.1),
+            sway: THREE.MathUtils.randFloat(0.08, 0.22),
+            swaySpeed: THREE.MathUtils.randFloat(0.5, 1.4),
+            phase: Math.random() * Math.PI * 2,
+            rotationSpeed: THREE.MathUtils.randFloat(-1.2, 1.2)
+        })
+    }
+}
 
 const leavesParticleFolder = gui.addFolder("Leaf Particles")
 leavesParticleFolder.add(leafParticles1.position, 'x', -4, 4, 0.01).name('Leaf Particles X')
@@ -408,14 +415,13 @@ document.body.appendChild(stats.dom);
  * Animate
  */
 const clock = new THREE.Clock()
-let delta = 0
-const speed = .002
 
 const tick = () =>
 {
     stats.begin()
 
-    const elapsedTime = clock.getElapsedTime()
+    const deltaTime = Math.min(clock.getDelta(), 0.05)
+    const elapsedTime = clock.elapsedTime
 
     // Update materials
     firefliesMaterial.uniforms.uTime.value = elapsedTime
@@ -424,22 +430,23 @@ const tick = () =>
     leaves1Material.uniforms.uTime.value = elapsedTime
     leaves2Material.uniforms.uTime.value = elapsedTime
 
-    // delta = clock.getDelta()
-    // console.log(delta)
+    for (const fallingPetal of fallingPetals) {
+        const { petal, material, fallSpeed, driftX, driftZ, sway, swaySpeed, phase, rotationSpeed } = fallingPetal
+        const wind = Math.sin(elapsedTime * swaySpeed + phase)
 
-    // leaf particles
-    for (let i = 0; i < leavesCount.value; i++) {
-        const i3 = i * 3
+        petal.position.x += (driftX + wind * sway) * deltaTime
+        petal.position.y -= fallSpeed * deltaTime
+        petal.position.z += (driftZ + Math.cos(elapsedTime * swaySpeed + phase) * sway) * deltaTime
+        material.rotation += rotationSpeed * deltaTime
 
-        particlesLeavesGeometry.attributes.position.array[i3 + 0] += speed // x
-        particlesLeavesGeometry.attributes.position.array[i3 + 1] += - speed // y
-
-        if (particlesLeavesGeometry.attributes.position.array[i3 + 1] < - 2) {
-            particlesLeavesGeometry.attributes.position.array[i3 + 0] = (Math.random() - 0.5) * -2.65
-            particlesLeavesGeometry.attributes.position.array[i3 + 1] = (Math.random() - 0.5) * 2
+        if (petal.position.y < -1.6) {
+            petal.position.set(
+                THREE.MathUtils.randFloatSpread(2.4),
+                THREE.MathUtils.randFloat(0.8, 1.8),
+                THREE.MathUtils.randFloatSpread(2.4)
+            )
         }
     }
-    particlesLeavesGeometry.attributes.position.needsUpdate = true
 
     // Update controls
     controls.update()
