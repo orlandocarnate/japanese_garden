@@ -12,6 +12,8 @@ import waterVertexShader from './shaders/water/vertex.glsl'
 import waterFragmentShader from './shaders/water/fragment.glsl'
 import leavesVertexShader from './shaders/leaves/vertex.glsl'
 import leavesFragmentShader from './shaders/leaves/fragment.glsl'
+import grassVertexShader from './shaders/grass/vertex.glsl'
+import grassFragmentShader from './shaders/grass/fragment.glsl'
 import Stats from 'stats.js'
 
 // console.log(portalVertexShader)
@@ -64,6 +66,75 @@ bakedTexture.encoding = THREE.sRGBEncoding;
 const bakedMaterial = new THREE.MeshBasicMaterial({ 
     map: bakedTexture
 })
+
+// Procedural grass
+const grassCount = 3000
+const grassGeometry = new THREE.BufferGeometry()
+const grassVertices = new Float32Array([
+    -0.018, 0.0, 0.0,
+     0.018, 0.0, 0.0,
+     0.0,   0.38, 0.0,
+
+     0.0, 0.0, -0.018,
+     0.0, 0.38, 0.0,
+     0.0, 0.0,  0.018
+])
+grassGeometry.setAttribute('position', new THREE.BufferAttribute(grassVertices, 3))
+grassGeometry.computeVertexNormals()
+
+const grassMaterial = new THREE.ShaderMaterial({
+    uniforms: {
+        uTime: { value: 0 },
+        uGrassAmplitude: { value: 0.055 }
+    },
+    vertexShader: grassVertexShader,
+    fragmentShader: grassFragmentShader,
+    side: THREE.DoubleSide
+})
+
+const grassMesh = new THREE.InstancedMesh(grassGeometry, grassMaterial, grassCount)
+const grassMatrix = new THREE.Matrix4()
+const grassQuaternion = new THREE.Quaternion()
+const grassPosition = new THREE.Vector3()
+const grassScale = new THREE.Vector3()
+const grassColors = new Float32Array(grassCount * 3)
+
+for (let i = 0; i < grassCount; i++) {
+    grassPosition.set(
+        THREE.MathUtils.randFloatSpread(9),
+        -0.03,
+        THREE.MathUtils.randFloatSpread(8)
+    )
+    grassQuaternion.setFromAxisAngle(
+        new THREE.Vector3(0, 1, 0),
+        Math.random() * Math.PI
+    )
+
+    const scale = THREE.MathUtils.randFloat(0.55, 1.25)
+    grassScale.set(scale, scale * THREE.MathUtils.randFloat(0.75, 1.25), scale)
+    grassMatrix.compose(grassPosition, grassQuaternion, grassScale)
+    grassMesh.setMatrixAt(i, grassMatrix)
+
+    const green = new THREE.Color().setHSL(
+        THREE.MathUtils.randFloat(0.22, 0.31),
+        THREE.MathUtils.randFloat(0.48, 0.72),
+        THREE.MathUtils.randFloat(0.22, 0.38)
+    )
+    grassColors[i * 3] = green.r
+    grassColors[i * 3 + 1] = green.g
+    grassColors[i * 3 + 2] = green.b
+}
+
+grassGeometry.setAttribute(
+    'aGrassColor',
+    new THREE.InstancedBufferAttribute(grassColors, 3)
+)
+grassMesh.instanceMatrix.needsUpdate = true
+scene.add(grassMesh)
+
+const grassFolder = gui.addFolder("Grass")
+grassFolder.add(grassMaterial.uniforms.uGrassAmplitude, 'value').min(0).max(0.2).step(0.001).name('Grass Wind')
+grassFolder.open()
 
 // const customUniforms = {
 //     uTime: { value: 0 }
@@ -429,6 +500,7 @@ const tick = () =>
     waterMaterial.uniforms.uTime.value = elapsedTime
     leaves1Material.uniforms.uTime.value = elapsedTime
     leaves2Material.uniforms.uTime.value = elapsedTime
+    grassMaterial.uniforms.uTime.value = elapsedTime
 
     for (const fallingPetal of fallingPetals) {
         const { petal, material, fallSpeed, driftX, driftZ, sway, swaySpeed, phase, rotationSpeed } = fallingPetal
