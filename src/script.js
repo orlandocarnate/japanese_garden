@@ -12,6 +12,8 @@ import waterVertexShader from "./shaders/water/vertex.glsl?raw";
 import waterFragmentShader from "./shaders/water/fragment.glsl?raw";
 import leavesVertexShader from "./shaders/leaves/vertex.glsl?raw";
 import leavesFragmentShader from "./shaders/leaves/fragment.glsl?raw";
+import grassVertexShader from "./shaders/grass/vertex.glsl?raw";
+import grassFragmentShader from "./shaders/grass/fragment.glsl?raw";
 import Stats from "stats.js";
 
 // console.log(portalVertexShader)
@@ -51,7 +53,12 @@ gltfLoader.setDRACOLoader(dracoLoader);
 /**
  * Textures
  */
-const bakedTexture = textureLoader.load("baked_japanese_garden.jpg");
+let gardenMeshes = null;
+let grassPlaced = false;
+const bakedTexture = textureLoader.load(
+  "baked_japanese_garden.jpg",
+  placeGrassWhenReady,
+);
 // const bakedTexture = textureLoader.load('baked_portal_scene.jpg')
 bakedTexture.flipY = false;
 bakedTexture.encoding = THREE.sRGBEncoding;
@@ -63,6 +70,156 @@ bakedTexture.encoding = THREE.sRGBEncoding;
 const bakedMaterial = new THREE.MeshBasicMaterial({
   map: bakedTexture,
 });
+
+// Procedural grass
+const grassCount = 7000;
+const grassGeometry = new THREE.BufferGeometry();
+const grassVertices = new Float32Array([
+  -0.018, 0.0, 0.0, 0.018, 0.0, 0.0, 0.0, 0.38, 0.0,
+
+  0.0, 0.0, -0.018, 0.0, 0.38, 0.0, 0.0, 0.0, 0.018,
+]);
+grassGeometry.setAttribute(
+  "position",
+  new THREE.BufferAttribute(grassVertices, 3),
+);
+grassGeometry.computeVertexNormals();
+
+const grassMaterial = new THREE.ShaderMaterial({
+  uniforms: {
+    uTime: { value: 0 },
+    uGrassAmplitude: { value: 0.055 },
+  },
+  vertexShader: grassVertexShader,
+  fragmentShader: grassFragmentShader,
+  side: THREE.DoubleSide,
+});
+
+const grassMesh = new THREE.InstancedMesh(
+  grassGeometry,
+  grassMaterial,
+  grassCount,
+);
+const grassMatrix = new THREE.Matrix4();
+const grassQuaternion = new THREE.Quaternion();
+const grassPosition = new THREE.Vector3();
+const grassScale = new THREE.Vector3();
+const grassColors = new Float32Array(grassCount * 3);
+
+const placeGrassOnLand = (bakedMesh, waterMesh) => {
+  const image = bakedTexture.image;
+  const canvas = document.createElement("canvas");
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.drawImage(image, 0, 0);
+  const texturePixels = context.getImageData(
+    0,
+    0,
+    canvas.width,
+    canvas.height,
+  ).data;
+  const raycaster = new THREE.Raycaster();
+  const rayOrigin = new THREE.Vector3();
+  const down = new THREE.Vector3(0, -1, 0);
+  const grassRotationAxis = new THREE.Vector3(0, 1, 0);
+  bakedMesh.geometry.computeBoundingBox();
+  const groundBounds = bakedMesh.geometry.boundingBox
+    .clone()
+    .applyMatrix4(bakedMesh.matrixWorld);
+  let placedGrassCount = 0;
+  let attempts = 0;
+
+  while (placedGrassCount < grassCount && attempts < grassCount * 8) {
+    attempts++;
+    grassPosition.set(
+      THREE.MathUtils.randFloat(groundBounds.min.x, groundBounds.max.x),
+      -0.03,
+      THREE.MathUtils.randFloat(groundBounds.min.z, groundBounds.max.z),
+    );
+
+    rayOrigin.set(grassPosition.x, 100, grassPosition.z);
+    raycaster.set(rayOrigin, down);
+    if (raycaster.intersectObject(waterMesh, false).length > 0) {
+      continue;
+    }
+
+    const groundHits = raycaster.intersectObject(bakedMesh, false);
+    const groundHit = groundHits.find((hit) => {
+      if (Math.abs(hit.point.y - grassPosition.y) > 0.25 || !hit.uv) {
+        return false;
+      }
+
+      const pixelX = THREE.MathUtils.clamp(
+        Math.floor(hit.uv.x * canvas.width),
+        0,
+        canvas.width - 1,
+      );
+      const pixelY = THREE.MathUtils.clamp(
+        Math.floor(hit.uv.y * canvas.height),
+        0,
+        canvas.height - 1,
+      );
+      const pixelIndex = (pixelY * canvas.width + pixelX) * 4;
+      const red = texturePixels[pixelIndex];
+      const green = texturePixels[pixelIndex + 1];
+      const blue = texturePixels[pixelIndex + 2];
+
+      return green > 24 && green > red * 1.12 && green > blue * 1.12;
+    });
+
+    if (!groundHit) {
+      continue;
+    }
+
+    grassPosition.y = groundHit.point.y + 0.005;
+    grassQuaternion.setFromAxisAngle(
+      grassRotationAxis,
+      Math.random() * Math.PI,
+    );
+
+    const scale = THREE.MathUtils.randFloat(0.55, 1.25);
+    grassScale.set(scale, scale * THREE.MathUtils.randFloat(0.75, 1.25), scale);
+    grassMatrix.compose(grassPosition, grassQuaternion, grassScale);
+    grassMesh.setMatrixAt(placedGrassCount, grassMatrix);
+
+    const green = new THREE.Color().setHSL(
+      THREE.MathUtils.randFloat(0.22, 0.31),
+      THREE.MathUtils.randFloat(0.48, 0.72),
+      THREE.MathUtils.randFloat(0.22, 0.38),
+    );
+    grassColors[placedGrassCount * 3] = green.r;
+    grassColors[placedGrassCount * 3 + 1] = green.g;
+    grassColors[placedGrassCount * 3 + 2] = green.b;
+    placedGrassCount++;
+  }
+
+  grassMesh.count = placedGrassCount;
+  grassGeometry.setAttribute(
+    "aGrassColor",
+    new THREE.InstancedBufferAttribute(grassColors, 3),
+  );
+  grassMesh.instanceMatrix.needsUpdate = true;
+  scene.add(grassMesh);
+};
+
+function placeGrassWhenReady() {
+  if (grassPlaced || !gardenMeshes || !bakedTexture.image?.naturalWidth) {
+    return;
+  }
+
+  grassPlaced = true;
+  placeGrassOnLand(gardenMeshes.bakedMesh, gardenMeshes.waterMesh);
+}
+
+const grassFolder = gui.addFolder("Grass");
+grassFolder
+  .add(grassMaterial.uniforms.uGrassAmplitude, "value")
+  .min(0)
+  .max(0.2)
+  .step(0.001)
+  .name("Grass Wind");
+grassFolder.open();
 
 // const customUniforms = {
 //     uTime: { value: 0 }
@@ -443,6 +600,9 @@ gltfLoader.load("japanese_garden5.glb", (gltf) => {
   leavesMesh2.material = leaves2Material;
 
   scene.add(gltf.scene);
+  gltf.scene.updateMatrixWorld(true);
+  gardenMeshes = { bakedMesh, waterMesh };
+  placeGrassWhenReady();
 });
 
 /**
@@ -527,6 +687,7 @@ const tick = () => {
   waterMaterial.uniforms.uTime.value = elapsedTime;
   leaves1Material.uniforms.uTime.value = elapsedTime;
   leaves2Material.uniforms.uTime.value = elapsedTime;
+  grassMaterial.uniforms.uTime.value = elapsedTime;
 
   for (const fallingPetal of fallingPetals) {
     const {
